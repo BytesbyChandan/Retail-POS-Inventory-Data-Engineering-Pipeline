@@ -1,0 +1,174 @@
+
+-- Q1 Data by Category
+select category as Category, 
+    sum(total_revenue) as Total_revenue,
+    sum(total_units) as Total_units, 
+    count(total_transactions) as Total_transactions,
+    round(
+        sum(total_revenue)*100/
+        nullif(sum(sum(total_revenue)) over(), 0),
+        2) as Revenue_percentage
+from fct_category_sales
+group by category;
+
+-- Q2 revenue trending over month and percentage month difference.
+with monthly_revenue as (
+    select 
+        sum(total_revenue) as Total_revenue,
+        month(report_date) as Sales_Month,
+        year(report_date) as Sales_Year
+    from fct_category_sales
+    group by month(report_date), year(report_date)
+)
+select 
+    sum(total_revenue) over(order by Sales_Month, Sales_Year) as Sales_by_month,
+    Total_revenue - lag(Total_revenue) over(order by Sales_Year, Sales_Month) as revenue_difference,
+    round(Total_revenue - lag(Total_revenue) over(order by Sales_Year, Sales_Month)/nullif(lag(Total_revenue) over(order       by Sales_Year, Sales_Month), 0)*100,2) as month_percentage_diff
+from monthly_revenue;
+
+
+-- Q3 you have to find out the 7 days moving average, 
+-- har din ka revenue find krna h fir moving average nikalage fir last seven days ka.
+with daily_revenue as (select 
+    sum(total_revenue) as daily_revenue,
+    report_date
+from fct_daily_sales
+group by report_date)
+
+select 
+    report_date,
+    daily_revenue,
+    round(avg(daily_revenue) over(order by report_date ROWS BETWEEN 6 PRECEDING AND CURRENT ROW),2)  as                  seven_days_moving_avg
+from daily_revenue
+order by report_date;
+
+-- Q4 among your company data which are the least performer, top performer, and how much the are contributing in your data.
+
+with store_performance as(select 
+    store_id,
+    store_name,
+    sum(total_revenue) as Total_revenue,
+    sum(total_units) as Total_no_of_unit_sold,
+    sum(total_txns) as Total_transactions
+from fct_daily_sales
+group by store_id, store_name)
+
+
+select 
+    store_id,
+    store_name,
+    Total_revenue,
+    Total_no_of_unit_sold,
+    Total_transactions,
+    round(Total_revenue*100/nullif(sum(Total_revenue) over(),0),2) as revenue_contribution_pct,
+    rank() over(order by Total_revenue desc) as performance_rank
+from store_performance
+order by Total_revenue desc;
+
+-- Q5 you have to find day of week, name of day, and find is weekend or not for this total revenue + avg revenue per day, and avg revenue per transaction ye nikalna h.
+
+select 
+    dayofweekiso(report_date) as Day_of_week,
+    dayname(report_date) as Day_name,
+
+    case 
+        when dayofweekiso(report_date) in(6,7)
+        then 'Weekend'
+        else 'Weekday'
+    end as is_weekend,
+
+    sum(total_revenue) as Total_revenue,
+    round(avg(Total_revenue),2) as avg_revenue_per_day,
+    round(sum(Total_revenue)/nullif(sum(total_txns),0),2) as avg_revenue_per_transactions
+from fct_daily_sales
+group by Day_of_week, Day_name;
+
+-- Q6 you have to find out the best selling category in each store.
+with best_selling_cat as (select 
+    store_id,
+    category,
+    sum(total_revenue) as Total_revenue,
+    sum(total_units) as Total_unit_sold,
+    sum(total_txns) as Total_transactions,
+    row_number() over(partition by store_id order by sum(Total_revenue) desc) as rnk
+from fct_daily_sales
+group by store_id,category)
+
+select *
+from best_selling_cat
+where rnk=1;
+
+
+-- Q7 the categories with the most and least profit , revenue ke basis pr kitna gross margin hai humare pass (power Bi Bar chart).
+
+with category_profit as (select 
+    store_id,
+    category,
+    sum(total_revenue) as Total_revenue,
+    sum(total_cost) as Total_cost,
+    sum(gross_profit) as Total_gross_profit,
+    sum(total_units_sold) as Total_units_sold,
+    sum(total_orders) as Total_orders
+from fct_gross_margin
+group by store_id, category),
+
+rank_cat as (
+select *,
+    rank() over(partition by store_id order by Total_gross_profit desc) as profit_rnk,
+    rank() over(partition by store_id order by Total_gross_profit asc) as least_profit_rnk
+from category_profit
+)
+
+select 
+    category,
+    Total_revenue,
+    Total_cost,
+    Total_gross_profit,
+    round(Total_gross_profit*100.0/nullif(Total_revenue,0),2) as gross_margin_pct,
+    Total_units_sold,
+    Total_orders
+from rank_cat
+where profit_rnk = 1 or least_profit_rnk = 1
+order by Total_gross_profit desc;
+
+
+-- Q8 which store earn the most gross profit and which store is below the company margin. (sum of gross profit/total revenue). condition jaha pr gross profit is less than company margin. 
+with store_profit as (select 
+    store_id,
+    category,
+    sum(total_revenue) as Total_revenue,
+    sum(total_cost) as Total_cost,
+    sum(gross_profit) as Total_gross_profit
+from fct_gross_margin
+group by store_id, category),
+
+company_gross_margin as (
+select 
+    sum(Total_gross_profit)*100.0/nullif(sum(Total_revenue),0) as company_margin_pct 
+from store_profit
+),
+
+store_analysis as (
+    select 
+        sp.*,
+        round(sp.Total_gross_profit*100.0/nullif(sp.Total_revenue,0),2) as store_margin_pct,
+        round(cgm.company_margin_pct, 2) as company_margin_pct,
+        rank() over(order by sp.total_gross_profit desc) as profit_rnk
+    from store_profit as sp 
+    cross join company_gross_margin as cgm 
+)
+
+select 
+    store_id,
+    Total_revenue,
+    Total_gross_profit,
+    store_margin_pct,
+    company_margin_pct,
+    profit_rnk,
+    case 
+        when store_margin_pct < company_margin_pct
+        then 'Below Company Margin'
+        else 'Above or Equal to Company Margin'
+    end as store_performance
+from store_analysis
+order by Total_gross_profit desc;
